@@ -1,0 +1,180 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== USERS ====================
+
+model User {
+  id          String   @id @default(uuid())
+  email       String   @unique
+  password    String
+  role        String   // PATIENT, DOCTOR, ADMIN
+  name        String
+  department  String?
+  hospitalId  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  doctorActivity   DoctorActivity[]
+  doctorCheckins   DoctorCheckin[]
+  burnoutScores    BurnoutScore[]
+  patientConsents  PatientConsent[] @relation("PatientConsents")
+  requestedConsents PatientConsent[] @relation("RequesterConsents")
+  doctorConsents   DoctorConsent[]
+  auditLogs        AuditLog[]
+}
+
+// ==================== PATIENT CONSENTS ====================
+
+model PatientConsent {
+  id           String   @id @default(uuid())
+  patientId    String
+  patient      User     @relation("PatientConsents", fields: [patientId], references: [id])
+  requesterId  String
+  requester    User     @relation("RequesterConsents", fields: [requesterId], references: [id])
+  requesterName String
+  requesterType String  // "hospital", "specialist", "lab", "insurance"
+  resources    String   // JSON array stored as string
+  status       String   @default("PENDING") // PENDING, ACTIVE, EXPIRED, REVOKED, DENIED
+  validUntil   DateTime
+  purpose      String
+  createdAt    DateTime @default(now())
+  approvedAt   DateTime?
+  revokedAt    DateTime?
+
+  @@index([patientId])
+  @@index([status])
+}
+
+// ==================== DOCTOR CONSENTS ====================
+
+model DoctorConsent {
+  id           String   @id @default(uuid())
+  doctorId     String
+  doctor       User     @relation(fields: [doctorId], references: [id])
+  consentType  String   // "aggregate_risk", "trend_data", "anonymized_alerts"
+  shareWith    String   // "admin", "department", "hospital"
+  granularity  String   // "department_level", "hospital_level"
+  isEnabled    Boolean  @default(true)
+  validUntil   DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([doctorId])
+}
+
+// ==================== FHIR STORE ====================
+
+model FhirResource {
+  id           String   @id @default(uuid())
+  resourceType String
+  resourceId   String
+  patientId    String
+  provider     String
+  title        String
+  description  String?
+  data         String   // JSON stored as string
+  createdAt    DateTime @default(now())
+
+  @@unique([resourceType, resourceId])
+  @@index([patientId])
+  @@index([resourceType])
+}
+
+// ==================== FHIR TRANSFERS ====================
+
+model FhirTransfer {
+  id           String   @id @default(uuid())
+  patientId    String
+  hiuId        String
+  hiuName      String
+  resourceType String
+  resourceId   String
+  status       String   // "completed", "pending", "failed"
+  consentId    String?
+  createdAt    DateTime @default(now())
+
+  @@index([patientId])
+  @@index([hiuId])
+}
+
+// ==================== DOCTOR ACTIVITY ====================
+
+model DoctorActivity {
+  id                      String   @id @default(uuid())
+  doctorId                String
+  doctor                  User     @relation(fields: [doctorId], references: [id])
+  date                    DateTime
+  workHours               Float
+  nightShiftsLast7d       Int
+  consecutiveWorkingDays  Int
+  patientEncounters       Int
+  notesWritten            Int
+  lastNoteTime            String?
+  createdAt               DateTime @default(now())
+
+  @@unique([doctorId, date])
+  @@index([doctorId])
+}
+
+// ==================== DOCTOR CHECKINS ====================
+
+model DoctorCheckin {
+  id              String   @id @default(uuid())
+  doctorId        String
+  doctor          User     @relation(fields: [doctorId], references: [id])
+  timestamp       DateTime
+  text            String
+  mood            String?
+  sentimentScore  Float?
+  sentiment       String?  // "Positive", "Neutral", "Negative"
+  keywords        String   // JSON array stored as string
+  emotionTags     String   // JSON array stored as string
+  createdAt       DateTime @default(now())
+
+  @@index([doctorId])
+  @@index([timestamp])
+}
+
+// ==================== BURNOUT SCORES ====================
+
+model BurnoutScore {
+  id             String   @id @default(uuid())
+  doctorId       String
+  doctor         User     @relation(fields: [doctorId], references: [id])
+  date           DateTime
+  totalScore     Int
+  band           String
+  overworkScore  Int
+  loadScore      Int
+  emotionScore   Int
+  drivers        String   // JSON array stored as string
+  createdAt      DateTime @default(now())
+
+  @@unique([doctorId, date])
+  @@index([doctorId])
+  @@index([date])
+}
+
+// ==================== AUDIT LOGS ====================
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  userId       String?
+  user         User?    @relation(fields: [userId], references: [id])
+  action       String
+  resourceType String?
+  resourceId   String?
+  details      String?  // JSON stored as string
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}

@@ -1,0 +1,617 @@
+1. Product Overview
+1.1 Product Name
+SwasthyaSetu‑Care – A privacy‑first health data exchange platform, aligned with ABDM standards, that also provides proactive, ethical doctor burnout detection using workload and text‑based signals.
+
+1.2 One‑Line Description
+A dual‑purpose platform that securely moves patient data between providers using FHIR + ZKPs, while passively monitoring doctor workload to surface early burnout risk under strict consent controls.
+
+1.3 Primary Goals
+Enable interoperable, consent‑driven clinical data exchange between hospitals, labs, and specialists (HIP ⇄ HIU).
+
+Provide a Doctor Burnout Risk Engine that uses operational and text signals to compute private, explainable risk scores for doctors.
+
+Preserve privacy and trust via:
+
+HL7 FHIR R4 and SMART on FHIR for interoperability.
+​
+
+Zero‑Knowledge Proofs (ZKPs) to verify facts (e.g., “Age > 18”, “Valid license”) without exposing underlying IDs.
+​
+
+Account‑Aggregator‑style consent and anonymized analytics.
+
+1.4 Non‑Goals (for MVP)
+No real PHI; only synthetic patient and doctor data.
+
+No full ABDM production integration; only a mock FHIR store / HealthLake emulator.
+
+No advanced deep‑learning burnout model; just rule‑based + basic anomaly detection on synthetic signals.
+
+2. Stakeholders & Personas
+2.1 Primary Personas
+Patient (Pooja)
+
+Wants control over which doctors see which reports and for how long.
+
+Worries about Aadhaar exposure and misuse of medical history.
+
+Doctor (Dr. Arjun)
+
+Overloaded with shifts, documentation, and messages.
+
+Wants a private view of own burnout risk and gentle recommendations.
+
+Does not want to be ranked or punished based on risk score.
+
+Hospital Admin (Ms. Rao)
+
+Needs department‑level signals about doctor burnout to rebalance shifts.
+
+Needs FHIR‑compatible data flows to integrate existing EMR systems.
+
+Must comply with privacy and regulatory expectations.
+
+Health Information Provider (HIP)
+
+Hospitals, labs providing data.
+
+Needs FHIR, consent compliance, minimal integration friction.
+​
+
+Health Information User (HIU)
+
+Specialist clinics, insurance, tele‑health services consuming data.
+
+Needs secure access to specific resources, not entire records.
+
+3. Scope & Use Cases
+3.1 Core Use Cases (MVP)
+UC‑1: Cross‑Hospital Data Sharing with Consent + ZKP
+
+Specialist requests LabReport_X for patient Pooja.
+
+System verifies specialist’s license via ZKP.
+
+Pooja approves sharing selected reports for a limited time.
+
+HIP sends encrypted FHIR reports to the specialist’s UI; SwasthyaSetu‑Care logs only metadata.
+
+UC‑2: Doctor Views Personal Burnout Dashboard
+
+Dr. Arjun signs in.
+
+Views:
+
+Current burnout risk band (Low/Med/High).
+
+Time‑series chart of risk over last 7/30 days.
+
+Key drivers (e.g., “↑ night shifts”, “negative sentiment in check‑ins”).
+
+Can toggle consent to allow admin to see anonymized risk band in department aggregates.
+
+UC‑3: Admin Views Department Burnout Heatmap
+
+Admin logs in.
+
+Sees department‑level heatmap:
+
+e.g., Medicine OPD: Medium; Radiology: High.
+
+No doctor names or raw text.
+
+Receives recommendations: “Decrease consecutive nights in Medicine; allocate locum support.”
+
+UC‑4: Consent Management for Patient & Doctor
+
+Patient can:
+
+View all active consents.
+
+Revoke a consent artefact.
+
+Doctor can:
+
+Enable/disable sharing of aggregate burnout risk with admin.
+
+UC‑5: ZKP‑Based Fact Verification (Demo)
+
+Pharmacy (mock HIU) verifies proof that Pooja is “Age > 18” without seeing Aadhaar ID.
+
+Hospital verifies doctor’s license via ZKP (mock circuit) instead of reading full registration record.
+​
+
+4. Functional Requirements
+4.1 System Components
+Client Apps
+
+Patient Web / Mobile (React or React Native).
+
+Doctor Web Console (React).
+
+Admin Web Dashboard (React).
+
+Backend Services
+
+API Gateway (Node.js / FastAPI).
+
+Auth Service (simple JWT‑based for MVP).
+
+Consent Service (Account‑Aggregator‑style manager).
+
+FHIR Service (HealthLake‑like store & query wrapper).
+
+Burnout Risk Engine.
+
+ZKP Service (Anon Aadhaar or mock circuits).
+​
+
+Audit & Logging Service.
+
+Data Stores
+
+FHIR Store (e.g., HAPI FHIR server / JSON DB).
+
+Relational DB for consents, activity, risk scores (PostgreSQL).
+
+Log store for audits (PostgreSQL or Elasticsearch).
+
+4.2 API Requirements (High‑Level)
+4.2.1 Auth & Identity
+POST /auth/login
+
+Inputs: { email, password, role } (role ∈ {patient, doctor, admin})
+
+Output: { accessToken, refreshToken, userProfile }
+
+GET /auth/me
+
+Returns current user profile and role.
+
+(MVP uses simple email/password; can mock ABHA / NMC IDs later.)
+
+4.2.2 Consent APIs
+Patient Data Consent
+
+POST /consents/patient
+
+Body:
+
+json
+{
+  "patientId": "patient_001",
+  "hiuId": "hiu_specialist_01",
+  "resources": ["DiagnosticReport/LabReport_001", "MedicationRequest/123"],
+  "validUntil": "2025-12-24T10:00:00Z"
+}
+Behavior:
+
+Generate consent artefact (UUID, signed, stored).
+
+Return consentId.
+
+GET /consents/patient/:patientId
+
+Returns list of active + expired consents.
+
+POST /consents/patient/:consentId/revoke
+
+Marks consent as revoked; future accesses denied.
+
+Doctor Burnout Consent
+
+POST /consents/doctor
+
+Body:
+
+json
+{
+  "doctorId": "doctor_045",
+  "shareWith": "admin_01",
+  "dataType": "BurnoutRiskAggregated",
+  "granularity": "DepartmentLevel",
+  "validUntil": "2026-01-31T23:59:59Z"
+}
+GET /consents/doctor/:doctorId
+
+Returns doctor’s consent preferences.
+
+Consent artefacts must be persisted and referenced by FHIR and burnout endpoints.
+
+4.2.3 FHIR Data Access APIs (Mocked)
+GET /fhir/Patient/:id
+
+GET /fhir/DiagnosticReport with filters: ?patient=patient_001
+
+GET /fhir/MedicationRequest with filters: ?patient=patient_001
+
+Middleware behavior:
+
+Require:
+
+Auth token.
+
+Valid consent artefact linking patient → requester → requested resources.
+
+Deny if:
+
+Consent expired/revoked.
+
+Resource not included in consent.
+
+Audit log each access (no PHI).
+
+4.2.4 ZKP Service APIs (Demo)
+(Implementation can use Anon Aadhaar SDK and/or mocked circuits.)
+​
+
+POST /zkp/prove
+
+Input examples:
+
+json
+{
+  "statement": "age>18",
+  "aadhaarProofInput": { "mockAadhaar": "XXXX-XXXX-XXXX" }
+}
+Output:
+
+json
+{
+  "proofId": "proof_abc",
+  "proof": "<zkp_blob>",
+  "publicSignals": { "ageOver18": true }
+}
+POST /zkp/verify
+
+Input:
+
+json
+{
+  "proof": "<zkp_blob>",
+  "statement": "age>18"
+}
+Output: { "valid": true | false }
+
+For doctor license verification, use similar interface with "statement": "isRegisteredDoctor".
+
+4.2.5 Doctor Activity & Burnout Engine APIs
+Activity Ingestion
+
+POST /activity/doctor
+
+Body (per day per doctor):
+
+json
+{
+  "doctorId": "doctor_045",
+  "date": "2025-12-22",
+  "workHours": 14,
+  "nightShiftsLast7d": 3,
+  "consecutiveWorkingDays": 10,
+  "patientEncounters": 32,
+  "notesWritten": 28,
+  "lastNoteTime": "23:45"
+}
+Text Sentiment Input
+
+POST /activity/doctor/checkins
+
+Body:
+
+json
+{
+  "doctorId": "doctor_045",
+  "timestamp": "2025-12-22T21:00:00Z",
+  "text": "Feeling exhausted after multiple codes and paperwork."
+}
+Risk Score Retrieval (Doctor View)
+
+GET /burnout/score/:doctorId
+
+Output:
+
+json
+{
+  "doctorId": "doctor_045",
+  "currentScore": 78,
+  "band": "HIGH",
+  "drivers": [
+    "40% increase in night shifts vs your baseline",
+    "Negative sentiment in 4/5 recent check-ins"
+  ],
+  "history": [
+    { "date": "2025-12-18", "score": 40 },
+    { "date": "2025-12-19", "score": 52 }
+  ]
+}
+Aggregated Risk (Admin View, Consent‑Aware)
+
+GET /burnout/department/:departmentId
+
+Behavior:
+
+Check doctors’ burnout‑sharing consents.
+
+Return only aggregate counts, e.g.:
+
+json
+{
+  "departmentId": "medicine_opd",
+  "summary": {
+    "low": 3,
+    "medium": 2,
+    "high": 1
+  },
+  "recommendations": [
+    "Reduce consecutive night shifts for high-risk group",
+    "Ensure mandatory off-day for high-risk doctors this week"
+  ]
+}
+4.3 Frontend Requirements
+4.3.1 Patient App
+Pages:
+
+Login/Onboarding
+
+Role selection: Patient.
+
+Simple login or demo‑user selector.
+
+Dashboard
+
+Card: “Your linked health data (synthetic).”
+
+Button: “View data access requests.”
+
+Consent Requests List
+
+Table: requester, requested resources, requested duration.
+
+Actions: Approve / Deny.
+
+Consent Approval Screen
+
+List of resources with toggles.
+
+Time‑window selector (24h, 48h, 7d, custom).
+
+Show generated consent summary.
+
+Audit Log Screen
+
+List: “On [time], [HIU] accessed [resource] for [duration].”
+
+4.3.2 Doctor Console
+Pages:
+
+Login (doctor role).
+
+Burnout Overview
+
+Big risk gauge.
+
+Band + short description.
+
+Driver tags.
+
+Trend chart (last 7 days).
+
+Consent Settings
+
+Toggle: “Allow admin to see my burnout risk in department aggregates (Yes/No).”
+
+Show current consent status and expiry.
+
+Daily Check‑In
+
+Text box: “How are you feeling about work today?”
+
+Optional quick emojis (🙂 😐 😞).
+
+4.3.3 Admin Dashboard
+Pages:
+
+Login (admin role).
+
+Department Heatmap
+
+Grid of departments and color‑coded burnout level.
+
+On hover: show low/med/high counts.
+
+Suggested Actions
+
+Generated recommendations based on high/high‑medium departments.
+
+FHIR Data Monitor (optional)
+
+List of recent consented data transfers (only metadata).
+
+5. Burnout Risk Engine – Logic Specification
+5.1 Inputs
+Per‑doctor daily stats:
+
+workHours
+
+nightShiftsLast7d
+
+consecutiveWorkingDays
+
+patientEncounters
+
+notesWritten
+
+Sentiment features:
+
+Sentiment polarity score in 
+[
+−
+1
+,
+1
+]
+[−1,1].
+
+Emotion tags (stress, frustration, detachment).
+
+5.2 Baseline Establishment
+For each doctor, maintain rolling baseline over last N days (e.g., 14 days) for:
+
+Avg workHours.
+
+Avg nightShiftsLast7d.
+
+Avg patientEncounters.
+
+Avg sentiment.
+
+5.3 Rule‑Based Score
+Define sub‑scores (0–100) for three dimensions:
+
+OverworkScore
+
+Start at 0.
+
++10 if workHours > 1.25 * baselineHours.
+
++10 if consecutiveWorkingDays >= 6.
+
++10 if nightShiftsLast7d > baselineNightShifts + 1.
+
+Cap at 40.
+
+LoadScore
+
++10 if patientEncounters > 1.3 * baselineEncounters.
+
++10 if notesWritten > 1.3 * baselineNotes.
+
+Cap at 30.
+
+EmotionScore
+
+Convert sentiment to score (e.g., emotionScore = (1 - normalizedSentiment)*40, where negative sentiment → high points).
+
+Cap at 30.
+
+Final Score = OverworkScore + LoadScore + EmotionScore (0–100).
+Band:
+
+0–39 → Low.
+
+40–69 → Medium.
+
+70–100 → High.
+
+5.4 Driver Explanation
+For each doctor, generate human‑readable tags if:
+
+workHours > 1.25 * baseline: “↑ working hours vs your usual pattern.”
+
+nightShiftsLast7d > baselineNightShifts + 1: “↑ night shifts this week.”
+
+avgSentimentLast3Days < threshold: “Consistently negative mood in recent check‑ins.”
+
+These appear in doctor dashboard and, in anonymized and aggregated form, drive admin recommendations.
+
+6. Privacy, Security & Ethics
+6.1 Privacy Constraints
+No real PHI in MVP; only synthetic data.
+
+All FHIR resources stored in isolated DB, no leak to logs.
+
+Consent artefacts and audit events contain only metadata (IDs, timestamps, resource types).
+
+6.2 ZKP Usage
+Patient identity‑related facts proven via ZKP; underlying ID (mock Aadhaar) never sent to verifier.
+​
+
+Doctor license verification uses similar mechanism.
+
+6.3 Ethics for Burnout Detection
+Burnout scores:
+
+Visible only to the doctor by default.
+
+Admin only sees aggregated counts if doctor explicitly consents; no names or per‑doctor scores.
+
+No export of burnout data to HR or performance evaluation modules.
+
+Clear UX explanation of what is computed and why.
+
+7. Non‑Functional Requirements
+Performance
+
+Burnout score computation < 2 seconds per doctor for daily batch.
+
+ZKP verify endpoint < 500 ms on demo inputs.
+
+Scalability
+
+Designed to simulate up to 100 doctors, 1000 patients, 10 departments in demo.
+
+Reliability
+
+In‑memory cache or DB robust enough for hackathon demo.
+
+Graceful error handling with user‑friendly messages.
+
+Security
+
+JWT auth for all endpoints.
+
+HTTPS assumed.
+
+No secrets hardcoded.
+
+8. Implementation Plan (for AI Agent)
+Phase 1 – Data & Schemas
+Define DB schemas:
+
+patients, doctors, departments.
+
+consents_patient, consents_doctor.
+
+doctor_activity, doctor_sentiment, burnout_scores.
+
+audit_logs.
+
+Prepare script to seed synthetic FHIR data and doctor activity.
+
+Phase 2 – Backend Services
+Implement REST APIs described in Section 4.
+
+Implement Burnout Engine as a service/class with:
+
+update_baseline(doctorId)
+
+compute_score(doctorId, date)
+
+Implement simple sentiment model:
+
+Use existing library or simple lexicon (for hackathon).
+
+Phase 3 – ZKP Demo
+Stub or integrate Anon Aadhaar SDK for prove & verify flows.
+​
+
+Provide minimal UI hooks where ZKP proof is requested/verified.
+
+Phase 4 – Frontend Apps
+Build three role‑based UIs using shared component library:
+
+Patient, Doctor, Admin.
+
+Apply design guidelines from your Canva‑style slides (dark theme, clear cards, icons, heatmaps).
+
+Phase 5 – Integration & Demo Script
+Wire one complete flow: UC‑1 + UC‑2 + UC‑3.
+
+Add demo buttons to:
+
+Trigger synthetic increase in doctor workload and see burnout risk change.
+
+Show ZKP verification.
+
+Walk through consent → data transfer → admin view.
